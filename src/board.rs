@@ -1,240 +1,188 @@
-use std::cmp::PartialEq;
 use std::collections::HashSet;
-use std::fmt::Display;
+use crate::movement::{all_moves, displacements_to_check, Axis, Direction, Displacement, Move};
 
-/*
-This implementation is VERY memory inefficient.
-The entire board can be represented in a single u32 or u64
-and can then be manipulated using simple bitwise operations.
-
-That refactoring would reduce the size of the board from
-~15 bytes to ~4 bytes (u32). Technically I could use an u16
-and get it even smaller, but there would be no room to explore
-larger boards.
-*/
-
-#[derive(Eq, PartialEq, Debug, Copy, Clone)]
-pub struct Coordinate {
-    row: usize,
-    col: usize,
-}
-
-impl Coordinate {
-    pub fn new(row: usize, col: usize) -> Option<Coordinate> {
-        if col <= row {
-            Some(Coordinate { row, col })
-        } else {
-            None
-        }
-    }
-
-    pub fn to_idx(&self) -> usize {
-        row_offset(self.row) + self.col
-    }
-}
-
-impl From<usize> for Coordinate {
-    fn from(idx: usize) -> Coordinate {
-        let row = row_of_idx(idx);
-        let prior_elements = row_offset(row);
-        let col = idx - prior_elements;
-        Coordinate { row, col }
-    }
-}
-
-#[derive(Eq, PartialEq, Copy, Clone)]
-enum MoveAxis {
-    X,
-    Y,
-    H,
-}
-
-#[derive(Eq, PartialEq, Copy, Clone)]
-enum Direction {
-    Positive,
-    Negative,
-}
-
-fn all_moves() -> Vec<(MoveAxis, Direction)> {
-    let mut moves = Vec::new();
-    let axes = [MoveAxis::X, MoveAxis::Y, MoveAxis::H];
-    let dirs = [Direction::Positive, Direction::Negative];
-
-    for axe in axes {
-        for dir in dirs {
-            moves.push((axe, dir));
-        }
-    }
-    moves
-}
-
+/// Computes the row that the board cell with index `idx` is a member of.
 fn row_of_idx(idx: usize) -> usize {
-    // Utterly vile imperative implementation because translating my recursive
-    // Clojure code at 11:15pm was not going well for me
+    // Rather inelegant but should be pretty fast
+
     let mut j: usize = 0;
     let mut r: usize = 0;
-    let mut elems_per_row: usize = 1;
-    let mut elems_in_row: usize = 1;
+    let mut cells_per_row: usize = 1;
+    let mut cells_left_in_row: usize = 1;
 
+    // We count along until we reach the target index
     while j < idx {
+        // Every time we move a space, we're consuming a cell in this row
         j += 1;
-        elems_in_row -= 1;
+        cells_left_in_row -= 1;
 
-        if elems_in_row == 0 {
-            elems_per_row += 1;
-            elems_in_row = elems_per_row;
+        // If we're out of cells, then we've gone through an entire row.
+        if cells_left_in_row == 0 {
+            cells_per_row += 1;
+            cells_left_in_row = cells_per_row;
             r += 1;
         }
     }
     r
 }
 
+/*
+Examples of row offset.
+It's just the triangular numbers.
+
+0  | 0
+1  | 0 0
+3  | 0 0 0
+6  | 0 0 0 0
+10 | 0 0 0 0 0
+*/
+
+/// The row_offset of a row is the number of elements you need to skip
+/// in the triangular board before the specified row begins.
 fn row_offset(r: usize) -> usize {
-    if r == 0 {
-        0
-    } else {
-        r + row_offset(r - 1)
-    }
+    (0..=r).sum()
 }
 
-pub struct Move {
-    source: Coordinate,
-    over: Coordinate,
-    dest: Coordinate
+#[derive(Eq, PartialEq, Debug, Copy, Clone)]
+pub struct Coordinate {
+    r: usize,
+    c: usize,
 }
 
-#[derive(Clone, Debug)]
-pub struct Board {
-    size: usize,
-    cells: Vec<u8>,
-}
-
-impl Board {
-    pub fn new(size: usize) -> Board {
-        Board {
-            size, // in rows
-            cells: vec![0; row_offset(size)],
-        }
-    }
-
-    pub fn order(&self) -> u32 {
-        self.cells.iter().fold( 0, |acc, v| acc + *v as u32)
-    }
-
-    /// Converts the internal board state to a single positive integer by treating the array of
-    /// 0s and 1s as an unsigned integer:
-    /// [1, 0, 1, 1]
-    /// 1011 (or 13)
-    pub fn id(&self) -> u32 {
-        let mut base: u32 = 0;
-        for (idx, cell) in self.cells.iter().enumerate().rev() {
-            base = base | (*cell as u32) << idx;
-        }
-        base
-    }
-
-    // Convenience to set initial states
-    pub fn set_all(&mut self, board_state: Vec<u8>) {
-        self.cells = board_state;
-    }
-
-    pub fn move_valid<C: Into<Coordinate>>(&self, peg: C, axis: MoveAxis, dir: Direction) -> Option<Move> {
-        let c = peg.into();
-        // Sorry, this is one of the ugliest methods I've ever written in my life.
-        let (peg_at, empty_at) = match axis {
-            MoveAxis::X => match dir {
-                Direction::Positive => (
-                    Coordinate::new(c.row, c.col + 1),
-                    Coordinate::new(c.row, c.col + 2),
-                ),
-                Direction::Negative => {
-                    let col1 = c.col.checked_sub(1);
-                    let col2 = c.col.checked_sub(2);
-                    (
-                        col1.map_or(None, |c1| Coordinate::new(c.row, c1)),
-                        col2.map_or(None, |c2| Coordinate::new(c.row, c2)),
-                    )
-                },
-            },
-            MoveAxis::Y => match dir {
-                Direction::Positive => (
-                    Coordinate::new(c.row + 1, c.col),
-                    Coordinate::new(c.row + 2, c.col),
-                ),
-                Direction::Negative => {
-                    let row1 = c.row.checked_sub(1);
-                    let row2 = c.row.checked_sub(2);
-                    (
-                        row1.map_or(None, |r1| Coordinate::new(r1, c.col)),
-                        row2.map_or(None, |r2| Coordinate::new(r2, c.col)),
-                    )
-                }
-            },
-            MoveAxis::H => match dir {
-                Direction::Positive => (
-                    Coordinate::new(c.row + 1, c.col + 1),
-                    Coordinate::new(c.row + 2, c.col + 2),
-                ),
-                Direction::Negative => {
-                    let r1 = c.row.checked_sub(1);
-                    let c1 = c.col.checked_sub(1);
-                    let mut coord1 = None;
-                    if r1.is_some() && c1.is_some() {
-                        coord1 = Coordinate::new(r1.unwrap(), c1.unwrap());
-                    }
-
-                    let r2 = c.row.checked_sub(2);
-                    let c2 = c.col.checked_sub(2);
-                    let mut coord2 = None;
-                    if r2.is_some() && c2.is_some() {
-                        coord2 = Coordinate::new(r2.unwrap(), c2.unwrap());
-                    }
-                    (coord1, coord2)
-                }
-            },
-        };
-        let something_to_jump = self.cells.get(c.to_idx()).is_some_and(|v| *v == 1);
-        let something_to_jump_over = peg_at.clone().is_some_and(|c| self.cells.get(c.to_idx()).is_some_and(|v| *v == 1));
-        let somewhere_to_jump_to = empty_at.clone().is_some_and(|c| self.cells.get(c.to_idx()).is_some_and(|v| *v == 0));
-        if (something_to_jump && something_to_jump_over && somewhere_to_jump_to) {
-            Some(Move {
-                source: c,
-                over: peg_at.unwrap(),
-                dest: empty_at.unwrap()
+impl Coordinate {
+    pub fn new(row: usize, col: usize) -> Option<Coordinate> {
+        // TODO: Need to figure out a better way to constrain the board size
+        if col <= row && (row < 5) && (col < 5) {
+            Some(Coordinate {
+                r: row,
+                c: col
             })
         } else {
             None
         }
     }
 
-    pub fn apply_move(&mut self, m: Move) {
-        self.cells[m.source.to_idx()] = 0;
-        self.cells[m.over.to_idx()] = 0;
-        self.cells[m.dest.to_idx()] = 1;
+    pub fn to_idx(&self) -> usize {
+        row_offset(self.r) + self.c
+    }
+
+    pub fn checked_displace(&self, displacement: Displacement) -> Option<Coordinate> {
+        match displacement.axis {
+            Axis::X => {
+                self.c
+                    .checked_add_signed(displacement.magnitude)
+                    .and_then(|new_col| {
+                        Coordinate::new(self.r, new_col)
+                    })
+            }
+            Axis::Y => {
+                self.r
+                    .checked_add_signed(displacement.magnitude)
+                    .and_then(|new_row| {
+                        Coordinate::new(new_row, self.c)
+                    })
+            }
+            Axis::H => {
+                let new_row = self.r.checked_add_signed(displacement.magnitude);
+                let new_col = self.c.checked_add_signed(displacement.magnitude);
+
+                new_row
+                    .zip(new_col)
+                    .and_then(|(r, c)| Coordinate::new(r, c))
+            }
+        }
     }
 }
 
-impl Display for Board {
-    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-        let with_idx: Vec<(usize, &u8)> = self.cells.iter().enumerate().collect();
-        let rows = with_idx.chunk_by(|(a, _), (b, _)| row_of_idx(*a) == row_of_idx(*b));
-        let as_strings: Vec<String> = rows
-            .map(|row| {
-                let mut base = String::new();
-                let mut chars: Vec<char> = row
-                    .iter()
-                    .map(|(_, v)| if **v == 0 { '0' } else { '1' })
-                    .collect();
-                for c in chars {
-                    base.push(c);
-                    base.push(' ');
-                }
-                base
-            })
-            .collect();
-        Ok(for row_string in as_strings {
-            write!(f, "{:^width$}\n", row_string, width = self.size * 2)?;
+impl From<usize> for Coordinate {
+    fn from(idx: usize) -> Coordinate {
+        let r = row_of_idx(idx);
+        let prior_elements = row_offset(r);
+        let c = idx - prior_elements;
+        Coordinate { r, c }
+    }
+}
+
+// TODO: I need some notion of board size.
+#[derive(Debug, Copy, Clone)]
+pub struct Board(pub u64);
+
+impl Board {
+    /// Returns the number of pegs on the board.
+    pub fn order(&self) -> u32 {
+        self.0.count_ones()
+    }
+
+    pub fn id(&self) -> u64 {
+        self.0
+    }
+
+    /// Overwrites the entire board.
+    pub fn set(&mut self, new_state: u64) {
+        self.0 = new_state;
+    }
+
+    pub fn move_valid<C: Into<Coordinate>>(&self, peg: C, axis: Axis, dir: Direction) -> Option<Move> {
+        let c = peg.into();
+
+        let (peg_at, empty_at) = displacements_to_check(axis, dir);
+
+        let peg_at_coord = c.checked_displace(peg_at);
+        let empty_at_coord = c.checked_displace(empty_at);
+
+        peg_at_coord.zip(empty_at_coord).and_then(|(p, e)| {
+            let has_peg_to_move = self.check_occupied(c);
+            let has_peg_to_jump = self.check_occupied(p);
+            let has_space_to_land = self.check_empty(e);
+
+            if has_peg_to_move && has_peg_to_jump && has_space_to_land {
+                return Some(Move {
+                    source: c,
+                    over: p,
+                    dest: e,
+                });
+            }
+
+            None
         })
+    }
+
+    pub fn apply_move(&self, m: Move) -> Board {
+        let mut updated_board = Board(self.0);
+
+        updated_board.clear_coordinate(m.source);
+        updated_board.clear_coordinate(m.over);
+        updated_board.set_coordinate(m.dest);
+
+        updated_board
+    }
+
+    fn set_coordinate(&mut self, c: Coordinate) {
+        let cell_digit = c.to_idx();
+        // 000...1...000
+        let mask: u64 = 1 << cell_digit;
+        self.0 |= mask;
+    }
+
+    fn clear_coordinate(&mut self, c: Coordinate) {
+        let cell_digit = c.to_idx();
+        // 111...0...111
+        let mask: u64 = !(1 << cell_digit);
+        self.0 &= mask;
+    }
+
+    fn check_occupied(&self, c: Coordinate) -> bool {
+        let cell_digit = c.to_idx();
+        let mask: u64 = 1 << cell_digit;
+        (self.0 & mask) != 0
+    }
+
+    fn check_empty(&self, c: Coordinate) -> bool {
+        // Checking if a cell is empty is the same as flipping all the bits
+        // in the board and then checking if that cell is occupied.
+        let cell_digit = c.to_idx();
+        let mask: u64 = 1 << cell_digit;
+        (!self.0 & mask) != 0
     }
 }
 
@@ -243,18 +191,18 @@ pub type GameGraph = Vec<(Board, Vec<Board>)>;
 pub fn build_graph_from(start: Board) -> GameGraph {
     let all_moves = all_moves();
     let mut graph: GameGraph = Vec::new();
-    let mut processed: HashSet<u32> = HashSet::new();
+    let mut processed: HashSet<u64> = HashSet::new();
     let mut frontier: Vec<Board> = vec![start];
 
     while let Some(board) = frontier.pop() {
         if (processed.contains(&board.id())) { continue }
 
         let mut neighbors: Vec<Board> = Vec::new();
-        for idx in 0..board.cells.len() {
+        let mut board_size = 15;
+        for idx in 0..board_size {
             for (axis, dir) in all_moves.iter() {
                 if let Some(m) = board.move_valid(idx, *axis, *dir) {
-                    let mut n = board.clone();
-                    n.apply_move(m);
+                    let n = board.apply_move(m);
                     neighbors.push(n)
                 }
             }
@@ -272,21 +220,21 @@ pub fn build_graph_from(start: Board) -> GameGraph {
 
 #[test]
 fn coordinate_conversions() {
-    assert_eq!(Coordinate::from(0), Coordinate { row: 0, col: 0 });
-    assert_eq!(Coordinate::from(1), Coordinate { row: 1, col: 0 });
-    assert_eq!(Coordinate::from(2), Coordinate { row: 1, col: 1 });
-    assert_eq!(Coordinate::from(3), Coordinate { row: 2, col: 0 });
-    assert_eq!(Coordinate::from(4), Coordinate { row: 2, col: 1 });
-    assert_eq!(Coordinate::from(5), Coordinate { row: 2, col: 2 });
-    assert_eq!(Coordinate::from(6), Coordinate { row: 3, col: 0 });
-    assert_eq!(Coordinate::from(7), Coordinate { row: 3, col: 1 });
-    assert_eq!(Coordinate::from(8), Coordinate { row: 3, col: 2 });
-    assert_eq!(Coordinate::from(9), Coordinate { row: 3, col: 3 });
-    assert_eq!(Coordinate::from(10), Coordinate { row: 4, col: 0 });
-    assert_eq!(Coordinate::from(11), Coordinate { row: 4, col: 1 });
-    assert_eq!(Coordinate::from(12), Coordinate { row: 4, col: 2 });
-    assert_eq!(Coordinate::from(13), Coordinate { row: 4, col: 3 });
-    assert_eq!(Coordinate::from(14), Coordinate { row: 4, col: 4 });
+    assert_eq!(Coordinate::from(0), Coordinate { r: 0, c: 0 });
+    assert_eq!(Coordinate::from(1), Coordinate { r: 1, c: 0 });
+    assert_eq!(Coordinate::from(2), Coordinate { r: 1, c: 1 });
+    assert_eq!(Coordinate::from(3), Coordinate { r: 2, c: 0 });
+    assert_eq!(Coordinate::from(4), Coordinate { r: 2, c: 1 });
+    assert_eq!(Coordinate::from(5), Coordinate { r: 2, c: 2 });
+    assert_eq!(Coordinate::from(6), Coordinate { r: 3, c: 0 });
+    assert_eq!(Coordinate::from(7), Coordinate { r: 3, c: 1 });
+    assert_eq!(Coordinate::from(8), Coordinate { r: 3, c: 2 });
+    assert_eq!(Coordinate::from(9), Coordinate { r: 3, c: 3 });
+    assert_eq!(Coordinate::from(10), Coordinate { r: 4, c: 0 });
+    assert_eq!(Coordinate::from(11), Coordinate { r: 4, c: 1 });
+    assert_eq!(Coordinate::from(12), Coordinate { r: 4, c: 2 });
+    assert_eq!(Coordinate::from(13), Coordinate { r: 4, c: 3 });
+    assert_eq!(Coordinate::from(14), Coordinate { r: 4, c: 4 });
 
     assert_eq!(Coordinate::new(0, 0).unwrap().to_idx(), 0);
     assert_eq!(Coordinate::new(1, 0).unwrap().to_idx(), 1);
@@ -323,3 +271,35 @@ fn test_row_of_idx() {
     assert_eq!(row_of_idx(13), 4);
     assert_eq!(row_of_idx(14), 4);
 }
+
+/*
+Keeping this around for reference.
+I'll need to add:
+1. A notion of the size of the board.
+2. An ability to iterate over the bits of the backing u64.
+Before this can be implemented
+
+impl Display for Board {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        let with_idx: Vec<(usize, &u8)> = self.cells.iter().enumerate().collect();
+        let rows = with_idx.chunk_by(|(a, _), (b, _)| row_of_idx(*a) == row_of_idx(*b));
+        let as_strings: Vec<String> = rows
+            .map(|row| {
+                let mut base = String::new();
+                let mut chars: Vec<char> = row
+                    .iter()
+                    .map(|(_, v)| if **v == 0 { '0' } else { '1' })
+                    .collect();
+                for c in chars {
+                    base.push(c);
+                    base.push(' ');
+                }
+                base
+            })
+            .collect();
+        Ok(for row_string in as_strings {
+            write!(f, "{:^width$}\n", row_string, width = self.size * 2)?;
+        })
+    }
+}
+*/

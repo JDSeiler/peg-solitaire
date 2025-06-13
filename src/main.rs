@@ -1,11 +1,9 @@
-use crate::board::{build_graph_from, GameGraph, Board};
-
-pub mod board;
+use crate::board::{build_graph_from, Board};
+mod board;
+mod movement;
 
 fn main() {
-    let mut start_board = Board::new(5);
-    start_board.set_all(vec![0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1]);
-
+    let start_board = Board(0b111111111111110);
     let g = build_graph_from(start_board);
 
     let target_order = 1;
@@ -14,7 +12,7 @@ fn main() {
     }).collect();
 
     println!("{} solutions of order {}", solutions.len(), target_order);
-    println!("{}", solutions[0].0);
+    println!("{:?}", solutions);
 
     println!("Graph has {} nodes", g.len());
 }
