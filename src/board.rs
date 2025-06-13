@@ -195,10 +195,10 @@ pub fn build_graph_from(start: Board) -> GameGraph {
     let mut frontier: Vec<Board> = vec![start];
 
     while let Some(board) = frontier.pop() {
-        if (processed.contains(&board.id())) { continue }
+        if processed.contains(&board.id()) { continue }
 
         let mut neighbors: Vec<Board> = Vec::new();
-        let mut board_size = 15;
+        let board_size = 15;
         for idx in 0..board_size {
             for (axis, dir) in all_moves.iter() {
                 if let Some(m) = board.move_valid(idx, *axis, *dir) {
