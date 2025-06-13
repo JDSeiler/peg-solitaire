@@ -1,5 +1,5 @@
-use std::collections::HashSet;
 use crate::movement::{all_moves, displacements_to_check, Axis, Direction, Displacement, Move};
+use std::collections::HashSet;
 
 /// Computes the row that the board cell with index `idx` is a member of.
 fn row_of_idx(idx: usize) -> usize {
@@ -52,11 +52,9 @@ pub struct Coordinate {
 impl Coordinate {
     pub fn new(row: usize, col: usize) -> Option<Coordinate> {
         // TODO: Need to figure out a better way to constrain the board size
+        // Without the extra checking here, the board accumulates invalid, out-of-bounds, moves.
         if col <= row && (row < 5) && (col < 5) {
-            Some(Coordinate {
-                r: row,
-                c: col
-            })
+            Some(Coordinate { r: row, c: col })
         } else {
             None
         }
@@ -68,20 +66,14 @@ impl Coordinate {
 
     pub fn checked_displace(&self, displacement: Displacement) -> Option<Coordinate> {
         match displacement.axis {
-            Axis::X => {
-                self.c
-                    .checked_add_signed(displacement.magnitude)
-                    .and_then(|new_col| {
-                        Coordinate::new(self.r, new_col)
-                    })
-            }
-            Axis::Y => {
-                self.r
-                    .checked_add_signed(displacement.magnitude)
-                    .and_then(|new_row| {
-                        Coordinate::new(new_row, self.c)
-                    })
-            }
+            Axis::X => self
+                .c
+                .checked_add_signed(displacement.magnitude)
+                .and_then(|new_col| Coordinate::new(self.r, new_col)),
+            Axis::Y => self
+                .r
+                .checked_add_signed(displacement.magnitude)
+                .and_then(|new_row| Coordinate::new(new_row, self.c)),
             Axis::H => {
                 let new_row = self.r.checked_add_signed(displacement.magnitude);
                 let new_col = self.c.checked_add_signed(displacement.magnitude);
@@ -122,8 +114,20 @@ impl Board {
         self.0 = new_state;
     }
 
-    pub fn move_valid<C: Into<Coordinate>>(&self, peg: C, axis: Axis, dir: Direction) -> Option<Move> {
+    pub fn move_valid<C: Into<Coordinate>>(
+        &self,
+        peg: C,
+        axis: Axis,
+        dir: Direction,
+    ) -> Option<Move> {
         let c = peg.into();
+
+        // First of all, we need to have a peg to move. We check this first
+        // because we can shortcut a lot of work if we don't even have a
+        // piece to move.
+        if !self.check_occupied(c) {
+            return None;
+        }
 
         let (peg_at, empty_at) = displacements_to_check(axis, dir);
 
@@ -131,11 +135,10 @@ impl Board {
         let empty_at_coord = c.checked_displace(empty_at);
 
         peg_at_coord.zip(empty_at_coord).and_then(|(p, e)| {
-            let has_peg_to_move = self.check_occupied(c);
             let has_peg_to_jump = self.check_occupied(p);
             let has_space_to_land = self.check_empty(e);
 
-            if has_peg_to_move && has_peg_to_jump && has_space_to_land {
+            if has_peg_to_jump && has_space_to_land {
                 return Some(Move {
                     source: c,
                     over: p,
@@ -178,11 +181,7 @@ impl Board {
     }
 
     fn check_empty(&self, c: Coordinate) -> bool {
-        // Checking if a cell is empty is the same as flipping all the bits
-        // in the board and then checking if that cell is occupied.
-        let cell_digit = c.to_idx();
-        let mask: u64 = 1 << cell_digit;
-        (!self.0 & mask) != 0
+        !self.check_occupied(c)
     }
 }
 
@@ -195,7 +194,9 @@ pub fn build_graph_from(start: Board) -> GameGraph {
     let mut frontier: Vec<Board> = vec![start];
 
     while let Some(board) = frontier.pop() {
-        if processed.contains(&board.id()) { continue }
+        if processed.contains(&board.id()) {
+            continue;
+        }
 
         let mut neighbors: Vec<Board> = Vec::new();
         let board_size = 15;

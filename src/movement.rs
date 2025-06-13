@@ -24,18 +24,20 @@ pub fn displacements_to_check(axis: Axis, dir: Direction) -> (Displacement, Disp
     // The board itself handles moving along a particular axis, so all we need to do
     // is assign the magnitudes based on the move direction.
     match dir {
-        Direction::Positive => {
-            (
-                Displacement{axis, magnitude: 1},
-                Displacement{axis, magnitude: 2},
-            )
-        }
-        Direction::Negative => {
-            (
-                Displacement{axis, magnitude: -1},
-                Displacement{axis, magnitude: -2},
-            )
-        }
+        Direction::Positive => (
+            Displacement { axis, magnitude: 1 },
+            Displacement { axis, magnitude: 2 },
+        ),
+        Direction::Negative => (
+            Displacement {
+                axis,
+                magnitude: -1,
+            },
+            Displacement {
+                axis,
+                magnitude: -2,
+            },
+        ),
     }
 }
 
@@ -57,4 +59,3 @@ pub fn all_moves() -> Vec<(Axis, Direction)> {
     }
     moves
 }
-
