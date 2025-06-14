@@ -5,7 +5,8 @@ mod movement;
 
 fn main() {
     let start = Instant::now();
-    let start_board = Board(0b111111111111110);
+    let mut start_board = Board::new(5);
+    start_board.set(0b111111111111110);
     let g = build_graph_from(start_board);
 
     let target_order = 1;
@@ -16,7 +17,11 @@ fn main() {
 
     println!("Time elapsed computing graph: {:?}", duration);
     println!("{} solutions of order {}", solutions.len(), target_order);
-    println!("{:?}", solutions);
+
+    for s in solutions {
+        println!("{:?}", s.0);
+        println!("{}", s.0);
+    }
 
     println!("Graph has {} nodes", g.len());
 }

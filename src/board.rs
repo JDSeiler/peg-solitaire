@@ -1,5 +1,6 @@
 use crate::movement::{all_moves, displacements_to_check, Axis, Direction, Displacement, Move};
 use std::collections::HashSet;
+use std::fmt::Display;
 
 /// Computes the row that the board cell with index `idx` is a member of.
 fn row_of_idx(idx: usize) -> usize {
@@ -51,9 +52,7 @@ pub struct Coordinate {
 
 impl Coordinate {
     pub fn new(row: usize, col: usize) -> Option<Coordinate> {
-        // TODO: Need to figure out a better way to constrain the board size
-        // Without the extra checking here, the board accumulates invalid, out-of-bounds, moves.
-        if col <= row && (row < 5) && (col < 5) {
+        if col <= row {
             Some(Coordinate { r: row, c: col })
         } else {
             None
@@ -84,6 +83,13 @@ impl Coordinate {
             }
         }
     }
+
+    pub fn bound(self, board_rows: usize) -> Option<Coordinate> {
+        if self.r < board_rows && self.c < board_rows {
+            return Some(self);
+        }
+        None
+    }
 }
 
 impl From<usize> for Coordinate {
@@ -95,23 +101,32 @@ impl From<usize> for Coordinate {
     }
 }
 
-// TODO: I need some notion of board size.
 #[derive(Debug, Copy, Clone)]
-pub struct Board(pub u64);
+pub struct Board {
+    // Number of rows in the board
+    pub rows: usize,
+    // Number of cells in the board
+    pub cells: usize,
+    pub state: u64,
+}
 
 impl Board {
-    /// Returns the number of pegs on the board.
-    pub fn order(&self) -> u32 {
-        self.0.count_ones()
+    pub fn new(rows: usize) -> Board {
+        Board {
+            rows,
+            cells: (1..=rows).sum(),
+            state: 0,
+        }
     }
 
-    pub fn id(&self) -> u64 {
-        self.0
+    /// Returns the number of pegs on the board.
+    pub fn order(&self) -> u32 {
+        self.state.count_ones()
     }
 
     /// Overwrites the entire board.
     pub fn set(&mut self, new_state: u64) {
-        self.0 = new_state;
+        self.state = new_state;
     }
 
     pub fn move_valid<C: Into<Coordinate>>(
@@ -131,8 +146,10 @@ impl Board {
 
         let (peg_at, empty_at) = displacements_to_check(axis, dir);
 
-        let peg_at_coord = c.checked_displace(peg_at);
-        let empty_at_coord = c.checked_displace(empty_at);
+        let peg_at_coord = c.checked_displace(peg_at).and_then(|c| c.bound(self.rows));
+        let empty_at_coord = c
+            .checked_displace(empty_at)
+            .and_then(|c| c.bound(self.rows));
 
         peg_at_coord.zip(empty_at_coord).and_then(|(p, e)| {
             let has_peg_to_jump = self.check_occupied(p);
@@ -151,7 +168,7 @@ impl Board {
     }
 
     pub fn apply_move(&self, m: Move) -> Board {
-        let mut updated_board = Board(self.0);
+        let mut updated_board = self.clone();
 
         updated_board.clear_coordinate(m.source);
         updated_board.clear_coordinate(m.over);
@@ -160,28 +177,45 @@ impl Board {
         updated_board
     }
 
-    fn set_coordinate(&mut self, c: Coordinate) {
-        let cell_digit = c.to_idx();
+    fn set_coordinate<C: Into<Coordinate>>(&mut self, c: C) {
+        let cell_digit = c.into().to_idx();
         // 000...1...000
         let mask: u64 = 1 << cell_digit;
-        self.0 |= mask;
+        self.state |= mask;
     }
 
-    fn clear_coordinate(&mut self, c: Coordinate) {
-        let cell_digit = c.to_idx();
+    fn clear_coordinate<C: Into<Coordinate>>(&mut self, c: C) {
+        let cell_digit = c.into().to_idx();
         // 111...0...111
         let mask: u64 = !(1 << cell_digit);
-        self.0 &= mask;
+        self.state &= mask;
     }
 
-    fn check_occupied(&self, c: Coordinate) -> bool {
-        let cell_digit = c.to_idx();
+    fn check_occupied<C: Into<Coordinate>>(&self, c: C) -> bool {
+        let cell_digit = c.into().to_idx();
         let mask: u64 = 1 << cell_digit;
-        (self.0 & mask) != 0
+        (self.state & mask) != 0
     }
 
-    fn check_empty(&self, c: Coordinate) -> bool {
+    fn check_empty<C: Into<Coordinate>>(&self, c: C) -> bool {
         !self.check_occupied(c)
+    }
+
+    /// Converts the internal u64 state in to a vector of bytes
+    /// so that we can iterate over each cell in the board.
+    pub fn as_byte_vec(&self) -> Vec<u8> {
+        let mut output: Vec<u8> = Vec::with_capacity(self.cells);
+        // This is not very efficient, but it's ok because this method
+        // is only used for the implementation of Display, so we're
+        // going to be calling this rarely on select boards.
+        for i in 0..self.cells {
+            if self.check_occupied(i) {
+                output.push(1);
+            } else {
+                output.push(0);
+            }
+        }
+        output
     }
 }
 
@@ -194,13 +228,12 @@ pub fn build_graph_from(start: Board) -> GameGraph {
     let mut frontier: Vec<Board> = vec![start];
 
     while let Some(board) = frontier.pop() {
-        if processed.contains(&board.id()) {
+        if processed.contains(&board.state) {
             continue;
         }
 
         let mut neighbors: Vec<Board> = Vec::new();
-        let board_size = 15;
-        for idx in 0..board_size {
+        for idx in 0..start.cells {
             for (axis, dir) in all_moves.iter() {
                 if let Some(m) = board.move_valid(idx, *axis, *dir) {
                     let n = board.apply_move(m);
@@ -208,7 +241,7 @@ pub fn build_graph_from(start: Board) -> GameGraph {
                 }
             }
         }
-        processed.insert(board.id());
+        processed.insert(board.state);
 
         graph.push((board, neighbors.clone()));
         for n in neighbors {
@@ -218,6 +251,36 @@ pub fn build_graph_from(start: Board) -> GameGraph {
 
     graph
 }
+
+impl Display for Board {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        let with_idx: Vec<(usize, u8)> = self.as_byte_vec().into_iter().enumerate().collect();
+        let rows = with_idx.chunk_by(|(a, _), (b, _)| row_of_idx(*a) == row_of_idx(*b));
+        let as_strings: Vec<String> = rows
+            .map(|row| {
+                let mut base = String::new();
+                let mut chars: Vec<char> = row
+                    .iter()
+                    .map(|(_, v)| if *v == 0 { '0' } else { '1' })
+                    .collect();
+                for c in chars {
+                    base.push(c);
+                    base.push(' ');
+                }
+                base
+            })
+            .collect();
+        Ok(for row_string in as_strings {
+            write!(f, "{:^width$}\n", row_string, width = self.rows * 2)?;
+        })
+    }
+}
+
+/*
+=====
+TESTS
+=====
+*/
 
 #[test]
 fn coordinate_conversions() {
@@ -255,6 +318,15 @@ fn coordinate_conversions() {
 }
 
 #[test]
+fn test_row_offset() {
+    assert_eq!(row_offset(0), 0);
+    assert_eq!(row_offset(1), 1);
+    assert_eq!(row_offset(2), 3);
+    assert_eq!(row_offset(3), 6);
+    assert_eq!(row_offset(4), 10);
+}
+
+#[test]
 fn test_row_of_idx() {
     assert_eq!(row_of_idx(0), 0);
     assert_eq!(row_of_idx(1), 1);
@@ -273,6 +345,7 @@ fn test_row_of_idx() {
     assert_eq!(row_of_idx(14), 4);
 }
 
+fn test_checked_displace() {}
 /*
 Keeping this around for reference.
 I'll need to add:
@@ -280,27 +353,5 @@ I'll need to add:
 2. An ability to iterate over the bits of the backing u64.
 Before this can be implemented
 
-impl Display for Board {
-    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-        let with_idx: Vec<(usize, &u8)> = self.cells.iter().enumerate().collect();
-        let rows = with_idx.chunk_by(|(a, _), (b, _)| row_of_idx(*a) == row_of_idx(*b));
-        let as_strings: Vec<String> = rows
-            .map(|row| {
-                let mut base = String::new();
-                let mut chars: Vec<char> = row
-                    .iter()
-                    .map(|(_, v)| if **v == 0 { '0' } else { '1' })
-                    .collect();
-                for c in chars {
-                    base.push(c);
-                    base.push(' ');
-                }
-                base
-            })
-            .collect();
-        Ok(for row_string in as_strings {
-            write!(f, "{:^width$}\n", row_string, width = self.size * 2)?;
-        })
-    }
-}
+
 */
