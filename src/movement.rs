@@ -1,4 +1,9 @@
-use crate::board::Coordinate;
+//! Movement
+//!
+//! Defines the notion of relative movement on the game board through the Displacement struct as
+//! well as specific movements through the Move struct.
+
+use crate::coordinate::Coordinate;
 
 #[derive(Debug, Copy, Clone)]
 pub enum Axis {
@@ -18,7 +23,7 @@ pub struct Displacement {
     pub magnitude: isize,
 }
 
-/// For a given axis and direction, returns two displaces that point at the
+/// For a given axis and direction, returns two Displacements that point at the
 /// cell to be jumped over and the cell to be jumped into, respectively.
 pub fn displacements_to_check(axis: Axis, dir: Direction) -> (Displacement, Displacement) {
     // The board itself handles moving along a particular axis, so all we need to do
