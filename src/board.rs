@@ -35,13 +35,12 @@ impl Board {
         self.state = new_state;
     }
 
-    pub fn move_valid<C: Into<Coordinate>>(
+    pub fn move_valid(
         &self,
-        peg: C,
+        c: Coordinate,
         axis: Axis,
         dir: Direction,
     ) -> Option<Move> {
-        let c = peg.into();
 
         // First of all, we need to have a peg to move. We check this first
         // because we can shortcut a lot of work if we don't even have a
@@ -133,15 +132,17 @@ pub fn build_graph_from(start: Board) -> GameGraph {
     let mut processed: HashSet<u64> = HashSet::new();
     let mut frontier: Vec<Board> = vec![start];
 
+    let all_coords: Vec<Coordinate> = (0..start.cells).map(|i| i.into()).collect();
+
     while let Some(board) = frontier.pop() {
         if processed.contains(&board.state) {
             continue;
         }
 
         let mut neighbors: Vec<Board> = Vec::new();
-        for idx in 0..start.cells {
+        for c in &all_coords {
             for (axis, dir) in all_moves.iter() {
-                if let Some(m) = board.move_valid(idx, *axis, *dir) {
+                if let Some(m) = board.move_valid(*c, *axis, *dir) {
                     let n = board.apply_move(m);
                     neighbors.push(n)
                 }

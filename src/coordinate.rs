@@ -109,11 +109,13 @@ impl Coordinate {
     }
 }
 
+
 impl From<usize> for Coordinate {
     fn from(idx: usize) -> Coordinate {
         let r = row_of_idx(idx);
         let prior_elements = row_offset(r);
         let c = idx - prior_elements;
+
         Coordinate { r, c }
     }
 }
