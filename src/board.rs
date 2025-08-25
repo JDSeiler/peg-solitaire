@@ -10,14 +10,19 @@ use std::fmt::Display;
 #[derive(Debug, Copy, Clone)]
 pub struct Board {
     // Number of rows in the board
-    pub rows: usize,
+    pub rows: u8,
     // Number of cells in the board
-    pub cells: usize,
+    pub cells: u8,
     pub state: u64,
 }
 
 impl Board {
-    pub fn new(rows: usize) -> Board {
+    pub fn new(rows: u8) -> Board {
+        if rows > 10 {
+            panic!("10 rows is the maximum board size that can be represented with a u64!");
+        }
+        // Technically speaking, we can overflow `cells` if we give a large enough value for
+        // `rows`, but the game becomes computationally infeasible LONG before that's an issue.
         Board {
             rows,
             cells: (1..=rows).sum(),
@@ -82,38 +87,38 @@ impl Board {
         updated_board
     }
 
-    fn set_coordinate<C: Into<Coordinate>>(&mut self, c: C) {
-        let cell_digit = c.into().to_idx();
+    fn set_coordinate<C: Into<Coordinate> + Into<usize>>(&mut self, c: C) {
+        let cell_digit: usize = c.into();
         // 000...1...000
         let mask: u64 = 1 << cell_digit;
         self.state |= mask;
     }
 
-    fn clear_coordinate<C: Into<Coordinate>>(&mut self, c: C) {
-        let cell_digit = c.into().to_idx();
+    fn clear_coordinate<C: Into<Coordinate> + Into<usize>>(&mut self, c: C) {
+        let cell_digit: usize = c.into();
         // 111...0...111
         let mask: u64 = !(1 << cell_digit);
         self.state &= mask;
     }
 
-    fn check_occupied<C: Into<Coordinate>>(&self, c: C) -> bool {
-        let cell_digit = c.into().to_idx();
+    fn check_occupied<C: Into<Coordinate> + Into<usize>>(&self, c: C) -> bool {
+        let cell_digit: usize = c.into();
         let mask: u64 = 1 << cell_digit;
         (self.state & mask) != 0
     }
 
-    fn check_empty<C: Into<Coordinate>>(&self, c: C) -> bool {
+    fn check_empty<C: Into<Coordinate> + Into<usize>>(&self, c: C) -> bool {
         !self.check_occupied(c)
     }
 
     /// Converts the internal u64 state in to a vector of bytes
     /// so that we can iterate over each cell in the board.
     pub fn as_byte_vec(&self) -> Vec<u8> {
-        let mut output: Vec<u8> = Vec::with_capacity(self.cells);
+        let mut output: Vec<u8> = Vec::with_capacity(self.cells.into());
         // This is not very efficient, but it's ok because this method
         // is only used for the implementation of Display, so we're
         // going to be calling this rarely on select boards.
-        for i in 0..self.cells {
+        for i in 0..self.cells.into() {
             if self.check_occupied(i) {
                 output.push(1);
             } else {
@@ -124,6 +129,11 @@ impl Board {
     }
 }
 
+// TODO: This type desperately needs to be memory optimized.
+// Exploring a board with 7 rows consumes almost 7 GB of memory
+// We can save 8 bytes per edge by storing pointers to boards
+// instead of cloning. Considering the graph has 40 million nodes,
+// cutting the memory usage of edges by 50% will be substantial.
 pub type GameGraph = Vec<(Board, Vec<Board>)>;
 
 pub fn build_graph_from(start: Board) -> GameGraph {
@@ -132,7 +142,10 @@ pub fn build_graph_from(start: Board) -> GameGraph {
     let mut processed: HashSet<u64> = HashSet::new();
     let mut frontier: Vec<Board> = vec![start];
 
-    let all_coords: Vec<Coordinate> = (0..start.cells).map(|i| i.into()).collect();
+    let all_coords: Vec<Coordinate> = (0..start.cells).map(|i| {
+        let as_usize: usize = i.into();
+        Coordinate::from(as_usize)
+    }).collect();
 
     while let Some(board) = frontier.pop() {
         if processed.contains(&board.state) {
@@ -178,7 +191,8 @@ impl Display for Board {
             })
             .collect();
         for row_string in as_strings {
-            writeln!(f, "{:^width$}", row_string, width = self.rows * 2)?;
+            let w: usize = self.rows.into();
+            writeln!(f, "{:^width$}", row_string, width = w * 2)?;
         }
         Ok(())
     }

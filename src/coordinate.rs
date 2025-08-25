@@ -69,12 +69,6 @@ impl Coordinate {
         }
     }
 
-    /// Converts this Coordinate to its corresponding cell index. The index is given by numbering
-    /// the cells on the board top to bottom, left to right, starting with 0.
-    pub fn to_idx(self) -> usize {
-        row_offset(self.r) + self.c
-    }
-
     /// Returns a new Coordinate that is the result of applying the provided Displacement.
     /// If applying the displacement creates an invalid Coordinate (for example, one with negative
     /// row and column values), then None is returned.
@@ -101,14 +95,19 @@ impl Coordinate {
 
     /// If this Coordinate is within bounds for a board with the specified number of rows,
     /// returns Some(self), otherwise, returns None.
-    pub fn bound(self, board_rows: usize) -> Option<Coordinate> {
-        if self.r < board_rows && self.c < board_rows {
+    pub fn bound(self, board_rows: u8) -> Option<Coordinate> {
+        if self.r < board_rows.into() && self.c < board_rows.into() {
             return Some(self);
         }
         None
     }
 }
 
+impl From<Coordinate> for usize {
+    fn from(c: Coordinate) -> usize {
+        row_offset(c.r) + c.c
+    }
+}
 
 impl From<usize> for Coordinate {
     fn from(idx: usize) -> Coordinate {
@@ -138,21 +137,21 @@ fn coordinate_conversions() {
     assert_eq!(Coordinate::from(13), Coordinate { r: 4, c: 3 });
     assert_eq!(Coordinate::from(14), Coordinate { r: 4, c: 4 });
 
-    assert_eq!(Coordinate::new(0, 0).unwrap().to_idx(), 0);
-    assert_eq!(Coordinate::new(1, 0).unwrap().to_idx(), 1);
-    assert_eq!(Coordinate::new(1, 1).unwrap().to_idx(), 2);
-    assert_eq!(Coordinate::new(2, 0).unwrap().to_idx(), 3);
-    assert_eq!(Coordinate::new(2, 1).unwrap().to_idx(), 4);
-    assert_eq!(Coordinate::new(2, 2).unwrap().to_idx(), 5);
-    assert_eq!(Coordinate::new(3, 0).unwrap().to_idx(), 6);
-    assert_eq!(Coordinate::new(3, 1).unwrap().to_idx(), 7);
-    assert_eq!(Coordinate::new(3, 2).unwrap().to_idx(), 8);
-    assert_eq!(Coordinate::new(3, 3).unwrap().to_idx(), 9);
-    assert_eq!(Coordinate::new(4, 0).unwrap().to_idx(), 10);
-    assert_eq!(Coordinate::new(4, 1).unwrap().to_idx(), 11);
-    assert_eq!(Coordinate::new(4, 2).unwrap().to_idx(), 12);
-    assert_eq!(Coordinate::new(4, 3).unwrap().to_idx(), 13);
-    assert_eq!(Coordinate::new(4, 4).unwrap().to_idx(), 14);
+    assert_eq!(usize::from(Coordinate::new(0, 0).unwrap()), 0);
+    assert_eq!(usize::from(Coordinate::new(1, 0).unwrap()), 1);
+    assert_eq!(usize::from(Coordinate::new(1, 1).unwrap()), 2);
+    assert_eq!(usize::from(Coordinate::new(2, 0).unwrap()), 3);
+    assert_eq!(usize::from(Coordinate::new(2, 1).unwrap()), 4);
+    assert_eq!(usize::from(Coordinate::new(2, 2).unwrap()), 5);
+    assert_eq!(usize::from(Coordinate::new(3, 0).unwrap()), 6);
+    assert_eq!(usize::from(Coordinate::new(3, 1).unwrap()), 7);
+    assert_eq!(usize::from(Coordinate::new(3, 2).unwrap()), 8);
+    assert_eq!(usize::from(Coordinate::new(3, 3).unwrap()), 9);
+    assert_eq!(usize::from(Coordinate::new(4, 0).unwrap()), 10);
+    assert_eq!(usize::from(Coordinate::new(4, 1).unwrap()), 11);
+    assert_eq!(usize::from(Coordinate::new(4, 2).unwrap()), 12);
+    assert_eq!(usize::from(Coordinate::new(4, 3).unwrap()), 13);
+    assert_eq!(usize::from(Coordinate::new(4, 4).unwrap()), 14);
 }
 
 #[test]

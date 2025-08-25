@@ -6,8 +6,8 @@ mod movement;
 
 fn main() {
     let start = Instant::now();
-    let mut start_board = Board::new(7);
-    start_board.set(0b1111111111111111111111111110);
+    let mut start_board = Board::new(6);
+    start_board.set(0b111111111111111111110);
     let g = build_graph_from(start_board);
 
     let target_order = 1;
