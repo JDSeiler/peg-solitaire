@@ -1,14 +1,19 @@
 use crate::board::{build_graph_from, Board};
 use std::time::Instant;
+use crate::viz::serialize_to_dot;
+
 mod board;
 mod coordinate;
 mod movement;
+mod viz;
 
 fn main() {
     let start = Instant::now();
-    let mut start_board = Board::new(6);
-    start_board.set(0b111111111111111111110);
+    let mut start_board = Board::new(5);
+    start_board.set(0b111111111111110);
     let g = build_graph_from(start_board);
+    
+    serialize_to_dot(&g);
 
     let target_order = 1;
     let solutions: Vec<_> = g
