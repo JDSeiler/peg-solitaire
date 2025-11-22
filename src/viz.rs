@@ -8,11 +8,11 @@ pub fn serialize_to_dot(g: &GameGraph) {
     // https://graphviz.org/doc/info/lang.html
     let node_entries: Vec<String> = g.iter().map(serialize_node).collect();
     let dot_graph = format!("digraph {{\n{}\n}}", node_entries.join("\n"));
-    let mut out_file = File::create("./out.dot").expect("Failed to create out file");
+    let mut out_file = File::create("../out.dot").expect("Failed to create out file");
     write!(out_file, "{}", dot_graph).expect("Failed to write file!");
 }
 
-fn serialize_node(n: &(Board, Vec<Board>)) -> String {
+fn serialize_node(n: (&Board, &Vec<Board>)) -> String {
     let (start, neighbors) = n;
     let ids: Vec<String> = neighbors.iter().map(|board| {
         node_id(board)

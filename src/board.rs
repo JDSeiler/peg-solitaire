@@ -2,12 +2,14 @@
 //!
 //! Defines the game board
 
+use std::cmp::PartialEq;
 use crate::coordinate::{row_of_idx, Coordinate};
 use crate::movement::{all_moves, displacements_to_check, Axis, Direction, Move};
-use std::collections::HashSet;
 use std::fmt::Display;
+use std::hash::{Hash, Hasher};
+use rustc_hash::{FxHashMap, FxHashSet};
 
-#[derive(Debug, Copy, Clone)]
+#[derive(Debug, Copy, Clone, Eq, PartialEq)]
 pub struct Board {
     // Number of rows in the board
     pub rows: u8,
@@ -56,25 +58,21 @@ impl Board {
 
         let (peg_at, empty_at) = displacements_to_check(axis, dir);
 
-        let peg_at_coord = c.checked_displace(peg_at).and_then(|c| c.bound(self.rows));
-        let empty_at_coord = c
-            .checked_displace(empty_at)
-            .and_then(|c| c.bound(self.rows));
+        let peg_at_coord = c.checked_displace(peg_at, self.rows)?;
+        let empty_at_coord = c.checked_displace(empty_at, self.rows)?;
 
-        peg_at_coord.zip(empty_at_coord).and_then(|(p, e)| {
-            let has_peg_to_jump = self.check_occupied(p);
-            let has_space_to_land = self.check_empty(e);
+        let has_peg_to_jump = self.check_occupied(peg_at_coord);
+        let has_space_to_land = self.check_empty(empty_at_coord);
 
-            if has_peg_to_jump && has_space_to_land {
-                return Some(Move {
-                    source: c,
-                    over: p,
-                    dest: e,
-                });
-            }
+        if has_peg_to_jump && has_space_to_land {
+            return Some(Move {
+                source: c,
+                over: peg_at_coord,
+                dest: empty_at_coord,
+            });
+        }
 
-            None
-        })
+        None
     }
 
     pub fn apply_move(&self, m: Move) -> Board {
@@ -108,7 +106,10 @@ impl Board {
     }
 
     fn check_empty<C: Into<Coordinate> + Into<usize>>(&self, c: C) -> bool {
-        !self.check_occupied(c)
+        // Same as !self.check_occupied(c) but without the overhead
+        let cell_digit: usize = c.into();
+        let mask: u64 = 1 << cell_digit;
+        (self.state & mask) == 0
     }
 
     /// Converts the internal u64 state in to a vector of bytes
@@ -129,17 +130,38 @@ impl Board {
     }
 }
 
-// TODO: This type desperately needs to be memory optimized.
-// Exploring a board with 7 rows consumes almost 7 GB of memory
-// We can save 8 bytes per edge by storing pointers to boards
-// instead of cloning. Considering the graph has 40 million nodes,
-// cutting the memory usage of edges by 50% will be substantial.
-pub type GameGraph = Vec<(Board, Vec<Board>)>;
+// TODO: I really suspect this can be memory optimized but I'm not sure how?
+// Every time there is an edge to a node `B`, we are duplicating it, which is
+// double the size of taking a reference! But if you take a reference, you need
+// to allocate the node somewhere else, which has the potential to use *more*
+// memory depending on how much duplication there is?
+pub type GameGraph = FxHashMap<Board, Vec<Board>>;
+
+// This function makes the difficulty calculation extremely slow.
+// A HashMap based GameGraph would make this much faster.
+fn neighbors_of<'a>(b: &Board, g: &'a GameGraph) -> Option<&'a Vec<Board>> {
+    g.get(b)
+}
+
+// Crazy trick from: https://davidlattimore.github.io/posts/2025/09/02/rustforge-wild-performance-tricks.html#buffer-reuse
+// This lets you move a Vec allocation out of a loop and reuse it between iterations.
+fn reuse_vec<T, U>(mut v: Vec<T>) -> Vec<U> {
+    const {
+        assert!(size_of::<T>() == size_of::<U>());
+        assert!(align_of::<T>() == align_of::<U>());
+    }
+    v.clear();
+    v.into_iter().map(|_| unreachable!()).collect()
+}
+
 
 pub fn build_graph_from(start: Board) -> GameGraph {
     let all_moves = all_moves();
-    let mut graph: GameGraph = Vec::new();
-    let mut processed: HashSet<u64> = HashSet::new();
+    let mut graph: GameGraph = FxHashMap::default();
+    graph.try_reserve(10_000).expect("Failed to speculatively allocate the GameGraph");
+
+    let mut processed: FxHashSet<u64> = FxHashSet::default();
+    processed.try_reserve(10_000).expect("Failed to speculatively allocate `processed` HashSet");
     let mut frontier: Vec<Board> = vec![start];
 
     let all_coords: Vec<Coordinate> = (0..start.cells).map(|i| {
@@ -147,12 +169,13 @@ pub fn build_graph_from(start: Board) -> GameGraph {
         Coordinate::from(as_usize)
     }).collect();
 
+    let mut neighbors_buffer: Vec<Board> = Vec::with_capacity(start.cells as usize);
     while let Some(board) = frontier.pop() {
         if processed.contains(&board.state) {
             continue;
         }
 
-        let mut neighbors: Vec<Board> = Vec::new();
+        let mut neighbors = reuse_vec(neighbors_buffer);
         for c in &all_coords {
             for (axis, dir) in all_moves.iter() {
                 if let Some(m) = board.move_valid(*c, *axis, *dir) {
@@ -163,13 +186,40 @@ pub fn build_graph_from(start: Board) -> GameGraph {
         }
         processed.insert(board.state);
 
-        graph.push((board, neighbors.clone()));
-        for n in neighbors {
-            frontier.push(n);
-        }
+        graph.insert(board, neighbors.clone());
+        frontier.append(&mut neighbors);
+        neighbors_buffer = reuse_vec(neighbors);
     }
 
     graph
+}
+
+type DifficultyIndex = FxHashMap<u64, f64>;
+pub fn propagate_difficulty(g: &GameGraph, start: Board) -> DifficultyIndex {
+    let mut index: DifficultyIndex = FxHashMap::default();
+
+    compute_node_difficulty(&start, g, &mut index);
+
+    index
+}
+
+fn compute_node_difficulty(b: &Board, g: &GameGraph, diff_idx: &mut DifficultyIndex) -> f64 {
+    if b.order() == 1 {
+        diff_idx.insert(b.state, 1.0);
+
+        1.0
+    } else if neighbors_of(b, g).is_some_and(|n| !n.is_empty()) {
+        let neighbors = neighbors_of(b, g).unwrap();
+        let total: f64 = neighbors.iter().map(|n| compute_node_difficulty(n, g, diff_idx)).sum();
+
+        let difficulty = total / neighbors.len() as f64;
+
+        diff_idx.insert(b.state, difficulty);
+        difficulty
+    } else {
+        diff_idx.insert(b.state, 0.0);
+        0.0
+    }
 }
 
 impl Display for Board {
@@ -195,5 +245,11 @@ impl Display for Board {
             writeln!(f, "{:^width$}", row_string, width = w * 2)?;
         }
         Ok(())
+    }
+}
+
+impl Hash for Board {
+    fn hash<H: Hasher>(&self, hash_state: &mut H) {
+        self.state.hash(hash_state)
     }
 }

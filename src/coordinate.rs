@@ -46,10 +46,16 @@ It's just the triangular numbers.
 10 | 0 0 0 0 0
 */
 
+static TRIANGULAR_NUMS: &[usize] = &[0, 1, 3, 6, 10, 15, 21, 28, 36, 45, 55, 66];
+
 /// The row_offset of a row is the number of elements you need to skip
 /// in the triangular board before the specified row begins.
 pub fn row_offset(r: usize) -> usize {
-    (0..=r).sum()
+    // A generic implementation is:
+    // (0..=r).sum()
+    // But for *speed* I'm using a lookup table. We're never getting over 10 rows anyway because
+    // anything larger doesn't fit in a u64, so this is fine.
+    TRIANGULAR_NUMS[r]
 }
 
 #[derive(Eq, PartialEq, Debug, Copy, Clone)]
@@ -69,26 +75,39 @@ impl Coordinate {
         }
     }
 
+    /// Special version of the constructor that lets us create and bound a coordinate in
+    /// one function call. This is necessary because checked_displace is always paired with
+    /// a `bound` call, and so doing it all in one shot will be faster.
+    pub fn bounded_new(row: usize, col: usize, board_rows: u8) -> Option<Coordinate> {
+        if col <= row && row < board_rows.into() && col < board_rows.into() {
+            Some(Coordinate { r: row, c: col })
+        } else {
+            None
+        }
+    }
+
     /// Returns a new Coordinate that is the result of applying the provided Displacement.
     /// If applying the displacement creates an invalid Coordinate (for example, one with negative
     /// row and column values), then None is returned.
-    pub fn checked_displace(&self, displacement: Displacement) -> Option<Coordinate> {
+    pub fn checked_displace(&self, displacement: Displacement, board_rows: u8) -> Option<Coordinate> {
         match displacement.axis {
-            Axis::X => self
-                .c
-                .checked_add_signed(displacement.magnitude)
-                .and_then(|new_col| Coordinate::new(self.r, new_col)),
-            Axis::Y => self
-                .r
-                .checked_add_signed(displacement.magnitude)
-                .and_then(|new_row| Coordinate::new(new_row, self.c)),
+            Axis::X => {
+                if let Some(new_col) = self.c.checked_add_signed(displacement.magnitude) {
+                    return Coordinate::bounded_new(self.r, new_col, board_rows);
+                }
+                None
+            }
+            Axis::Y => {
+                if let Some(new_row) = self.r.checked_add_signed(displacement.magnitude) {
+                    return Coordinate::bounded_new(new_row, self.c, board_rows);
+                }
+                None
+            }
             Axis::H => {
-                let new_row = self.r.checked_add_signed(displacement.magnitude);
-                let new_col = self.c.checked_add_signed(displacement.magnitude);
+                let r = self.r.checked_add_signed(displacement.magnitude)?;
+                let c = self.c.checked_add_signed(displacement.magnitude)?;
 
-                new_row
-                    .zip(new_col)
-                    .and_then(|(r, c)| Coordinate::new(r, c))
+                Coordinate::bounded_new(r, c, board_rows)
             }
         }
     }
