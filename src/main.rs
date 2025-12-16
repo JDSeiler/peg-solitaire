@@ -1,6 +1,7 @@
 use crate::board::{build_graph_from, propagate_difficulty, Board};
 use std::time::Instant;
-use crate::coordinate::row_offset;
+use crate::coordinate::{row_offset, Coordinate};
+use crate::movement::Move;
 
 mod board;
 mod coordinate;
@@ -9,6 +10,9 @@ mod viz;
 
 // Basic testing boards of various sizes, saved as constants so that there is less
 // chance of me debugging because of a typo...
+// I tried! This is not computationally feasible, at least on
+// my laptop. Maybe on my desktop?
+// const EIGHT_ROW: u64 = 0b111111111111111111111111111111111110;
 const SEVEN_ROW: u64 = 0b1111111111111111111111111110;
 const SIX_ROW: u64 = 0b111111111111111111110;
 const FIVE_ROW: u64 = 0b111111111111110;
@@ -24,7 +28,6 @@ fn main() {
     // let board_list_size = size_of::<Vec<Board>>();
     // let pairing_size = size_of::<(Board, Vec<Board>)>();
     // let map_size = size_of::<HashMap<Board, Vec<Board>>>();
-    // 
     // println!("Board Size: {} bytes", board_size);
     // println!("&Board Size: {} bytes", board_ref_size);
     // println!("Vec<Board> Size: {} bytes", board_list_size);

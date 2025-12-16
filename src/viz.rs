@@ -26,5 +26,5 @@ fn serialize_node(n: (&Board, &Vec<Board>)) -> String {
 fn node_id(b: &Board) -> String {
     // DOT node IDs are not allowed to start with a digit
     // So we prefix the node with `n`
-    format!("n{}", b.state.to_string())
+    format!("n{}", b.state().to_string())
 }

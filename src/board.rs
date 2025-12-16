@@ -9,37 +9,73 @@ use std::fmt::Display;
 use std::hash::{Hash, Hasher};
 use rustc_hash::{FxHashMap, FxHashSet};
 
-#[derive(Debug, Copy, Clone, Eq, PartialEq)]
-pub struct Board {
-    // Number of rows in the board
-    pub rows: u8,
-    // Number of cells in the board
-    pub cells: u8,
-    pub state: u64,
-}
+/*
+Memory Layout:
+
+Most Sig ----------- Least Sig
+[ 8 bits ][ 1 bit ][ 55 bits ]
+
+The most significant 8 bits are reserved for the number of rows
+in the board, from which we can derive the number of cells
+trivially using a memory lookup.
+
+The bottom 55 bits are used to store the board state. A 10 row
+board has 55 cells, and an 11 row board can't even fit a u64,
+so we only have to reserve 55 bits.
+*/
+#[derive(Debug, Copy, Clone, Eq, PartialEq, Hash)]
+pub struct Board(u64);
+const ROW_OFFSET: usize = 56;
+
+/// AND this with the packed state to get the cell count.
+const ROW_COUNT_MASK: u64 = 0b11111111 << ROW_OFFSET;
+
+/// AND this with the packed state to get the cell values.
+const BOARD_MASK: u64 = u64::MAX >> 9;
+
+static TRIANGULAR_NUMS: &[u8] = &[0, 1, 3, 6, 10, 15, 21, 28, 36, 45, 55, 66];
 
 impl Board {
-    pub fn new(rows: u8) -> Board {
+    pub fn new(rows: u64) -> Board {
         if rows > 10 {
             panic!("10 rows is the maximum board size that can be represented with a u64!");
         }
-        // Technically speaking, we can overflow `cells` if we give a large enough value for
-        // `rows`, but the game becomes computationally infeasible LONG before that's an issue.
-        Board {
-            rows,
-            cells: (1..=rows).sum(),
-            state: 0,
-        }
+        // Stash the number of rows in the top 8 bits but leave everything
+        // else 0 to start.
+        Board(rows << ROW_OFFSET)
+    }
+
+    // For debugging
+    pub fn packed_state(&self) -> u64 {
+        self.0
+    }
+
+    pub fn state(&self) -> u64 {
+        // 0000000001...1
+        self.0 & BOARD_MASK
+    }
+
+    pub fn rows(&self) -> u8 {
+        // First, we mask out the row count
+        // Then we shift the bits back down to little end and
+        // cast to u8.
+        ((self.0 & ROW_COUNT_MASK) >> ROW_OFFSET) as u8
+    }
+
+    pub fn cells(&self) -> u8 {
+        TRIANGULAR_NUMS[self.rows() as usize]
     }
 
     /// Returns the number of pegs on the board.
     pub fn order(&self) -> u32 {
-        self.state.count_ones()
+        self.state().count_ones()
     }
 
     /// Overwrites the entire board.
     pub fn set(&mut self, new_state: u64) {
-        self.state = new_state;
+        let num_cells = u64::from(self.rows());
+        // println!("{:#066b}", self.rows());
+        self.0 = new_state | (num_cells << ROW_OFFSET);
     }
 
     pub fn move_valid(
@@ -58,8 +94,8 @@ impl Board {
 
         let (peg_at, empty_at) = displacements_to_check(axis, dir);
 
-        let peg_at_coord = c.checked_displace(peg_at, self.rows)?;
-        let empty_at_coord = c.checked_displace(empty_at, self.rows)?;
+        let peg_at_coord = c.checked_displace(peg_at, self.rows())?;
+        let empty_at_coord = c.checked_displace(empty_at, self.rows())?;
 
         let has_peg_to_jump = self.check_occupied(peg_at_coord);
         let has_space_to_land = self.check_empty(empty_at_coord);
@@ -89,37 +125,37 @@ impl Board {
         let cell_digit: usize = c.into();
         // 000...1...000
         let mask: u64 = 1 << cell_digit;
-        self.state |= mask;
+        self.0 |= mask;
     }
 
     fn clear_coordinate<C: Into<Coordinate> + Into<usize>>(&mut self, c: C) {
         let cell_digit: usize = c.into();
         // 111...0...111
         let mask: u64 = !(1 << cell_digit);
-        self.state &= mask;
+        self.0 &= mask;
     }
 
     fn check_occupied<C: Into<Coordinate> + Into<usize>>(&self, c: C) -> bool {
         let cell_digit: usize = c.into();
         let mask: u64 = 1 << cell_digit;
-        (self.state & mask) != 0
+        (self.0 & mask) != 0
     }
 
     fn check_empty<C: Into<Coordinate> + Into<usize>>(&self, c: C) -> bool {
         // Same as !self.check_occupied(c) but without the overhead
         let cell_digit: usize = c.into();
         let mask: u64 = 1 << cell_digit;
-        (self.state & mask) == 0
+        (self.0 & mask) == 0
     }
 
     /// Converts the internal u64 state in to a vector of bytes
     /// so that we can iterate over each cell in the board.
     pub fn as_byte_vec(&self) -> Vec<u8> {
-        let mut output: Vec<u8> = Vec::with_capacity(self.cells.into());
+        let mut output: Vec<u8> = Vec::with_capacity(self.cells().into());
         // This is not very efficient, but it's ok because this method
         // is only used for the implementation of Display, so we're
         // going to be calling this rarely on select boards.
-        for i in 0..self.cells.into() {
+        for i in 0..self.cells().into() {
             if self.check_occupied(i) {
                 output.push(1);
             } else {
@@ -164,14 +200,14 @@ pub fn build_graph_from(start: Board) -> GameGraph {
     processed.try_reserve(10_000).expect("Failed to speculatively allocate `processed` HashSet");
     let mut frontier: Vec<Board> = vec![start];
 
-    let all_coords: Vec<Coordinate> = (0..start.cells).map(|i| {
+    let all_coords: Vec<Coordinate> = (0..start.cells()).map(|i| {
         let as_usize: usize = i.into();
         Coordinate::from(as_usize)
     }).collect();
 
-    let mut neighbors_buffer: Vec<Board> = Vec::with_capacity(start.cells as usize);
+    let mut neighbors_buffer: Vec<Board> = Vec::with_capacity(start.cells().into());
     while let Some(board) = frontier.pop() {
-        if processed.contains(&board.state) {
+        if processed.contains(&board.state()) {
             continue;
         }
 
@@ -184,7 +220,7 @@ pub fn build_graph_from(start: Board) -> GameGraph {
                 }
             }
         }
-        processed.insert(board.state);
+        processed.insert(board.state());
 
         graph.insert(board, neighbors.clone());
         frontier.append(&mut neighbors);
@@ -205,7 +241,7 @@ pub fn propagate_difficulty(g: &GameGraph, start: Board) -> DifficultyIndex {
 
 fn compute_node_difficulty(b: &Board, g: &GameGraph, diff_idx: &mut DifficultyIndex) -> f64 {
     if b.order() == 1 {
-        diff_idx.insert(b.state, 1.0);
+        diff_idx.insert(b.state(), 1.0);
 
         1.0
     } else if neighbors_of(b, g).is_some_and(|n| !n.is_empty()) {
@@ -214,10 +250,10 @@ fn compute_node_difficulty(b: &Board, g: &GameGraph, diff_idx: &mut DifficultyIn
 
         let difficulty = total / neighbors.len() as f64;
 
-        diff_idx.insert(b.state, difficulty);
+        diff_idx.insert(b.state(), difficulty);
         difficulty
     } else {
-        diff_idx.insert(b.state, 0.0);
+        diff_idx.insert(b.state(), 0.0);
         0.0
     }
 }
@@ -241,15 +277,9 @@ impl Display for Board {
             })
             .collect();
         for row_string in as_strings {
-            let w: usize = self.rows.into();
+            let w: usize = self.rows().into();
             writeln!(f, "{:^width$}", row_string, width = w * 2)?;
         }
         Ok(())
-    }
-}
-
-impl Hash for Board {
-    fn hash<H: Hasher>(&self, hash_state: &mut H) {
-        self.state.hash(hash_state)
     }
 }
