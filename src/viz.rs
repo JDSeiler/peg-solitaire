@@ -12,7 +12,10 @@ pub fn serialize_to_dot(g: &GameGraph) {
     write!(out_file, "{}", dot_graph).expect("Failed to write file!");
 }
 
-fn serialize_node(n: (&Board, &Vec<Board>)) -> String {
+// Yeah, I agree &Box is dumb but things keep breaking when I try to fix the lints
+// and the code gets a lot messier to boot.
+#[allow(clippy::borrowed_box)]
+fn serialize_node(n: (&Board, &Box<[Board]>)) -> String {
     let (start, neighbors) = n;
     let ids: Vec<String> = neighbors.iter().map(|board| {
         node_id(board)
@@ -26,5 +29,5 @@ fn serialize_node(n: (&Board, &Vec<Board>)) -> String {
 fn node_id(b: &Board) -> String {
     // DOT node IDs are not allowed to start with a digit
     // So we prefix the node with `n`
-    format!("n{}", b.state().to_string())
+    format!("n{}", b.state())
 }

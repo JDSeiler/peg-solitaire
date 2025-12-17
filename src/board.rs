@@ -6,7 +6,7 @@ use std::cmp::PartialEq;
 use crate::coordinate::{row_of_idx, Coordinate};
 use crate::movement::{all_moves, displacements_to_check, Axis, Direction, Move};
 use std::fmt::Display;
-use std::hash::{Hash, Hasher};
+use std::hash::Hash;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 /*
@@ -166,16 +166,11 @@ impl Board {
     }
 }
 
-// TODO: I really suspect this can be memory optimized but I'm not sure how?
-// Every time there is an edge to a node `B`, we are duplicating it, which is
-// double the size of taking a reference! But if you take a reference, you need
-// to allocate the node somewhere else, which has the potential to use *more*
-// memory depending on how much duplication there is?
-pub type GameGraph = FxHashMap<Board, Vec<Board>>;
+pub type GameGraph = FxHashMap<Board, Box<[Board]>>;
 
 // This function makes the difficulty calculation extremely slow.
 // A HashMap based GameGraph would make this much faster.
-fn neighbors_of<'a>(b: &Board, g: &'a GameGraph) -> Option<&'a Vec<Board>> {
+fn neighbors_of<'a>(b: &Board, g: &'a GameGraph) -> Option<&'a Box<[Board]>> {
     g.get(b)
 }
 
@@ -193,17 +188,19 @@ fn reuse_vec<T, U>(mut v: Vec<T>) -> Vec<U> {
 
 pub fn build_graph_from(start: Board) -> GameGraph {
     let all_moves = all_moves();
+    println!("{}", all_moves.len());
+    let all_coords: Vec<Coordinate> = (0..start.cells()).map(|i| {
+        Coordinate::from(usize::from(i))
+    }).collect();
+
     let mut graph: GameGraph = FxHashMap::default();
     graph.try_reserve(10_000).expect("Failed to speculatively allocate the GameGraph");
 
     let mut processed: FxHashSet<u64> = FxHashSet::default();
     processed.try_reserve(10_000).expect("Failed to speculatively allocate `processed` HashSet");
-    let mut frontier: Vec<Board> = vec![start];
 
-    let all_coords: Vec<Coordinate> = (0..start.cells()).map(|i| {
-        let as_usize: usize = i.into();
-        Coordinate::from(as_usize)
-    }).collect();
+    let mut frontier: Vec<Board> = Vec::with_capacity(5_000);
+    frontier.push(start);
 
     let mut neighbors_buffer: Vec<Board> = Vec::with_capacity(start.cells().into());
     while let Some(board) = frontier.pop() {
@@ -213,16 +210,44 @@ pub fn build_graph_from(start: Board) -> GameGraph {
 
         let mut neighbors = reuse_vec(neighbors_buffer);
         for c in &all_coords {
-            for (axis, dir) in all_moves.iter() {
-                if let Some(m) = board.move_valid(*c, *axis, *dir) {
-                    let n = board.apply_move(m);
-                    neighbors.push(n)
-                }
+            // Yup! This is manual loop unrolling!
+
+            // SAFETY: This is safe because all_moves is a pure function that always
+            // returns the same 6 elements.
+            let (axis, dir) = unsafe { &all_moves.get_unchecked(0) };
+            if let Some(m) = board.move_valid(*c, *axis, *dir) {
+                let n = board.apply_move(m);
+                neighbors.push(n)
+            }
+            let (axis, dir) = unsafe { &all_moves.get_unchecked(1) };
+            if let Some(m) = board.move_valid(*c, *axis, *dir) {
+                let n = board.apply_move(m);
+                neighbors.push(n)
+            }
+            let (axis, dir) = unsafe { &all_moves.get_unchecked(2) };
+            if let Some(m) = board.move_valid(*c, *axis, *dir) {
+                let n = board.apply_move(m);
+                neighbors.push(n)
+            }
+            let (axis, dir) = unsafe { &all_moves.get_unchecked(3) };
+            if let Some(m) = board.move_valid(*c, *axis, *dir) {
+                let n = board.apply_move(m);
+                neighbors.push(n)
+            }
+            let (axis, dir) = unsafe { &all_moves.get_unchecked(4) };
+            if let Some(m) = board.move_valid(*c, *axis, *dir) {
+                let n = board.apply_move(m);
+                neighbors.push(n)
+            }
+            let (axis, dir) = unsafe { &all_moves.get_unchecked(5) };
+            if let Some(m) = board.move_valid(*c, *axis, *dir) {
+                let n = board.apply_move(m);
+                neighbors.push(n)
             }
         }
         processed.insert(board.state());
 
-        graph.insert(board, neighbors.clone());
+        graph.insert(board, neighbors.clone().into_boxed_slice());
         frontier.append(&mut neighbors);
         neighbors_buffer = reuse_vec(neighbors);
     }
