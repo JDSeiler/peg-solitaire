@@ -74,7 +74,6 @@ impl Board {
     /// Overwrites the entire board.
     pub fn set(&mut self, new_state: u64) {
         let num_cells = u64::from(self.rows());
-        // println!("{:#066b}", self.rows());
         self.0 = new_state | (num_cells << ROW_OFFSET);
     }
 
@@ -85,12 +84,12 @@ impl Board {
         dir: Direction,
     ) -> Option<Move> {
 
-        // First of all, we need to have a peg to move. We check this first
-        // because we can shortcut a lot of work if we don't even have a
-        // piece to move.
-        if !self.check_occupied(c) {
-            return None;
-        }
+        // WARN: Optimized this check out into the caller(s) of this method!
+        // *technically* this code really needs to be in here for correctness
+        // but... I'm trying to make this code as fast as possible.
+        // if !self.check_occupied(c) {
+        //     return None;
+        // }
 
         let (peg_at, empty_at) = displacements_to_check(axis, dir);
 
@@ -188,7 +187,6 @@ fn reuse_vec<T, U>(mut v: Vec<T>) -> Vec<U> {
 
 pub fn build_graph_from(start: Board) -> GameGraph {
     let all_moves = all_moves();
-    println!("{}", all_moves.len());
     let all_coords: Vec<Coordinate> = (0..start.cells()).map(|i| {
         Coordinate::from(usize::from(i))
     }).collect();
@@ -210,7 +208,14 @@ pub fn build_graph_from(start: Board) -> GameGraph {
 
         let mut neighbors = reuse_vec(neighbors_buffer);
         for c in &all_coords {
-            // Yup! This is manual loop unrolling!
+            // We can't possibly have a move start at an empty cell, so we can filter those out
+            // up front. Previously we did this checking inside `move_valid` which meant we checked
+            // empty cells 6 times...
+            if board.check_empty(*c) {
+                continue
+            }
+
+            // Yup! This is manual loop unrolling! Gross I know... I know...
 
             // SAFETY: This is safe because all_moves is a pure function that always
             // returns the same 6 elements.

@@ -18,11 +18,18 @@ pub enum Direction {
     Negative,
 }
 
+#[derive(Debug, Copy, Clone)]
 pub struct Displacement {
     pub axis: Axis,
     pub magnitude: isize,
 }
 
+// TODO: This function takes up a lot of time in the flamegraph and I'm not sure why.
+// Inlining it seems to help.
+// I *did* try a change where the displacements were bundled into `all_moves` and then
+// passed to `move_valid`, meaning that it's a memory lookup instead of a function call.
+// The performance gain was minimal and it made the code a lot less clear, so I reverted it.
+#[inline(always)]
 /// For a given axis and direction, returns two Displacements that point at the
 /// cell to be jumped over and the cell to be jumped into, respectively.
 pub fn displacements_to_check(axis: Axis, dir: Direction) -> (Displacement, Displacement) {
