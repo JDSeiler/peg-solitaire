@@ -261,22 +261,33 @@ pub fn build_graph_from(start: Board) -> GameGraph {
 }
 
 type DifficultyIndex = FxHashMap<u64, f64>;
-pub fn propagate_difficulty(g: &GameGraph, start: Board) -> DifficultyIndex {
+pub fn propagate_difficulty(g: &GameGraph, start: Board, target_order: u32) -> DifficultyIndex {
     let mut index: DifficultyIndex = FxHashMap::default();
 
-    compute_node_difficulty(&start, g, &mut index);
+    compute_node_difficulty(&start, g, &mut index, target_order);
 
     index
 }
 
-fn compute_node_difficulty(b: &Board, g: &GameGraph, diff_idx: &mut DifficultyIndex) -> f64 {
-    if b.order() == 1 {
+// The naming here is a snafu because I call it "difficulty" when the game actually gets easier
+// the closer this is to 1, and harder the closer this is to 0. It would be more intuitive for me
+// to return 1-(compute_node_difficulty) but I honestly can't be bothered anymore.
+fn compute_node_difficulty(b: &Board, g: &GameGraph, diff_idx: &mut DifficultyIndex, target_order: u32) -> f64 {
+    // If this node has already been computed, just return the result.
+    if let Some(diff) = diff_idx.get(&b.state()) {
+        return *diff
+    }
+
+    // Keep in mind that if target_order is > 1, then this does NOT mean that this is a terminal node.
+    // That's ok, because for the purpose of "difficulty" we just want to reach any board state with
+    // the desired order.
+    if b.order() <= target_order {
         diff_idx.insert(b.state(), 1.0);
 
         1.0
     } else if neighbors_of(b, g).is_some_and(|n| !n.is_empty()) {
         let neighbors = neighbors_of(b, g).unwrap();
-        let total: f64 = neighbors.iter().map(|n| compute_node_difficulty(n, g, diff_idx)).sum();
+        let total: f64 = neighbors.iter().map(|n| compute_node_difficulty(n, g, diff_idx, target_order)).sum();
 
         let difficulty = total / neighbors.len() as f64;
 
